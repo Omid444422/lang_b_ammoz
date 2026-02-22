@@ -1,6 +1,3 @@
-from selenium import webdriver
-from selenium.webdriver.chrome.options import Options
-from selenium.webdriver.common.by import By
 from time import sleep
 from os.path import join,exists
 from os import getcwd,getenv,mkdir
@@ -10,6 +7,8 @@ from requests import get
 from glob import glob
 from pathlib import Path
 from Database import Database
+from scrapy import Selector
+from re import sub
 
 class Scraper:
 
@@ -22,50 +21,47 @@ class Scraper:
         if not exists(join(getcwd(),'data')):
             mkdir(join(getcwd(),'data'))
 
-        self.options = Options()
-        self.driver = webdriver.Chrome(options=self.options)
-
         load_dotenv()
         self.TIMEOUT = getenv('TIMEOUT')
 
-
-        self.driver.get(self.DOMAIN)
-
     def get_timeout(self):
         return int(self.TIMEOUT)
+    
+    def clean_text(self,text):
+        result = str(text).replace(' ','').replace('\n','')
+        
+        return result
 
     def get_categories(self):
-        self.driver.get('https://lang.b-amooz.com/de/vocabulary')
+        res = get('https://lang.b-amooz.com/de/vocabulary')
 
         sleep(1)
 
         categories = []
-        category_elements = self.driver.find_elements(By.CSS_SELECTOR,'div.square-card')
+        category_elements = Selector(response=res).css('div.square-card').getall()
 
         for category_el in category_elements:
-            self.view_element(category_el)
-
-            title = category_el.find_element(By.CSS_SELECTOR,'h4').text
-            image = category_el.find_element(By.CSS_SELECTOR,'img').get_attribute('src')
-            section_count = category_el.find_elements(By.CSS_SELECTOR,'span.badge-pill')[0].text
-            lesson_count = category_el.find_elements(By.CSS_SELECTOR,'span.badge-pill')[1].text
-            words_count = category_el.find_elements(By.CSS_SELECTOR,'span.badge-pill')[2].text
-            desc = category_el.find_element(By.CSS_SELECTOR,'p').text
-            url = category_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
-
+            
+            title = Selector(text=category_el).css('h4::text').get().strip()
+            image = Selector(text=category_el).css('img::attr(src)').get().strip()
+            section_count = Selector(text=category_el).css('span.badge-pill::text').getall()[0].strip()
+            lesson_count = Selector(text=category_el).css('span.badge-pill::text').getall()[1].strip()
+            words_count = Selector(text=category_el).css('span.badge-pill::text').getall()[2].strip()
+            desc = Selector(text=category_el).css('p::text').get().strip()
+            url = Selector(text=category_el).css('a::attr(href)').get().strip()         
 
             if not exists(join(getcwd(),f'data/{title}')):
                 mkdir(join(getcwd(),f'data/{title}'))
-
+                
             downloaded_image = get(image).content
             open(join(getcwd(),f'data/{title}/cover.png'),'wb').write(downloaded_image)
 
             categories.append({
                 'title': title,
                 'image': join(getcwd(),f'data/{title}'),
-                'section_count': section_count,
-                'lesson_count': lesson_count,
-                'words_count': words_count,
+                'section_count': self.clean_text(section_count),
+                'lesson_count': self.clean_text(lesson_count),
+                'words_count': self.clean_text(words_count),
                 'desc' : desc,
                 'url': url
             })
@@ -91,41 +87,41 @@ class Scraper:
         categories = loads(open('categories.json','r',encoding='utf-8').read())
 
         for cat in categories:
-            self.driver.get(cat['url'])
+            res = get(cat['url'])
 
             sleep(1)
 
             sections = []
             cat_dir = join(getcwd(),f'data/{cat['title']}/')
 
-            sections_el = self.driver.find_elements(By.CSS_SELECTOR,'div.faded-card')
+            sections_el = Selector(response=res).css('div.faded-card').getall()
 
             for section_el in sections_el:
-                self.view_element(section_el)
+                
+                section_el = section_el
 
                 title = ''
                 lang_title = ""
                 desc = ""
                 image = ""
+        
+                title = Selector(text=section_el).css('h5::text').get()
+                lang_title = Selector(text=section_el).css('span::text').get()
+
+                if not title:
+                    title = Selector(text=section_el).css('h4::text').get()
+                
+                if not lang_title:
+                      lang_title = Selector(text=section_el).css('small::text').get()
+
+                url = Selector(text=section_el).css('a::attr(href)').get()
+                desc = Selector(text=section_el).css('p::text').get()
+                
+                if desc:
+                    desc = desc.strip()
 
                 try:
-                    title = section_el.find_element(By.CSS_SELECTOR,'h5').text
-                    lang_title = section_el.find_element(By.CSS_SELECTOR,'span').text
-
-                except:
-                    title = section_el.find_element(By.CSS_SELECTOR,'h4').text
-                    lang_title = section_el.find_element(By.CSS_SELECTOR,'small').text
-
-                url = section_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
-
-                try:
-                    desc = section_el.find_element(By.CSS_SELECTOR,'p').text
-
-                except:
-                    pass
-
-                try:
-                    image = section_el.find_element(By.CSS_SELECTOR,'img').get_attribute('src')
+                    image = Selector(text=section_el).css('img::attr(src)').get()
 
                     if not exists(join(cat_dir,'images')):
                         mkdir(join(cat_dir,'images'))
@@ -135,13 +131,13 @@ class Scraper:
 
                 except:
                     pass
-
+                
                 sections.append({
-                    'title': title,
-                    'lang_title': lang_title,
+                    'title': title.strip(),
+                    'lang_title': lang_title.strip(),
                     'desc': desc,
-                    'image': join(cat_dir,f"images/section_{title}.png"),
-                    'url': url
+                    'image': self.clean_text(join(cat_dir,f"images/section_{title}.png")),
+                    'url': url.strip()
                 })
 
             open(join(cat_dir,'sections.json'),'w',encoding='utf-8').write(dumps(sections,ensure_ascii=False))
@@ -161,39 +157,50 @@ class Scraper:
 
             for section in section_json:
 
-                self.driver.get(section['url'])
-                sleep(1)
+                res = get(section['url'])    
+                sleep(1)                            
+                
+                print(res.url)
+                
+                lessons_el = Selector(response=res).css('div.faded-card').getall()
 
-                lessons_el = self.driver.find_elements(By.CSS_SELECTOR,'div.faded-card')
-
-                for lesson_el in lessons_el:
-
-                    self.view_element(lesson_el)
+                for index,lesson_el in enumerate(lessons_el):
+                    
+                    title = ""
+                    words_count = ""
+                    
+                    try:
+                        title = Selector(text=lesson_el).css('h4::text').get().strip()
+                    except:
+                        continue
+                    
+                    lang_title = Selector(text=lesson_el).css('small::text').getall()[0].strip()                    
+                    read_time =Selector(text=lesson_el).css('small::text').getall()[1].strip()
 
                     try:
-                        title = lesson_el.find_element(By.CSS_SELECTOR,'h4').text
-                        lang_title = lesson_el.find_elements(By.CSS_SELECTOR,'small')[0].text
-                        read_time = lesson_el.find_elements(By.CSS_SELECTOR,'small')[1].text
-                        words_count = lesson_el.find_elements(By.CSS_SELECTOR,'small')[2].text
-                        url = lesson_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
+                        words_count = Selector(text=lesson_el).css('small::text').getall()[2].strip()                     
+                    except:
+                        print(title)
+                        words_count = Selector(text=lesson_el).css('small::text').getall()[1].strip()
 
-                        lessons.append({
+                    url = Selector(text=lesson_el).css('a::attr(href)').get().strip()
+
+                    lessons.append({
                             'title': title,
                             'lang_title': lang_title,
-                            'read_time': read_time,
-                            'words_count': words_count,
+                            'read_time': self.clean_text(read_time),
+                            'words_count': self.clean_text(words_count),
                             'url': url,
                             "section": section['title']
                         })
+                        
+                    # except:
+                    #     print(index)
+                    #     pass
 
-                    except:
-                        pass
-
-
-                books_el = self.driver.find_elements(By.CSS_SELECTOR,'div.faded-card')
+                books_el = Selector(response=res).css('div.faded-card').getall()
 
                 for book_el in books_el:
-                    self.view_element(book_el)
 
                     title = ''
                     lang_title = ""
@@ -201,16 +208,24 @@ class Scraper:
                     image = ""
 
                     try:
-                        title = book_el.find_element(By.CSS_SELECTOR,'h5').text
-                        lang_title = book_el.find_element(By.CSS_SELECTOR,'span').text
-                        desc = book_el.find_element(By.CSS_SELECTOR,'p').text
-                        image = book_el.find_element(By.CSS_SELECTOR,'img').get_attribute('src')
-                        url = book_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
+                        title = Selector(text=book_el).css('h5::text').get().strip()
+                    except:
+                        continue   
+                    
+                    lang_title =Selector(text=book_el).css('span::text').get().strip()
+                    
+                    try:
+                        desc =Selector(text=book_el).css('p::text').get().strip()
+                        
+                    except:
+                        pass
+                    
+                    image = Selector(text=book_el).css('img::attr(src)').get().strip()
+                    url = Selector(text=book_el).css('a::attr(href)').get().strip()
+                    downloaded_image = get(image).content
+                    open(join(cat_dir,f"images/book_{title}.png"),'wb').write(downloaded_image)
 
-                        downloaded_image = get(image).content
-                        open(join(cat_dir,f"images/book_{title}.png"),'wb').write(downloaded_image)
-
-                        books.append({
+                    books.append({
                             'title': title,
                             'lang_title': lang_title,
                             'desc': desc,
@@ -218,9 +233,6 @@ class Scraper:
                             'image': join(cat_dir,f"images/book_{title}.png"),
                             'url': url
                         })
-
-                    except:
-                        pass
 
             if len(books) > 0:
                 open(join(cat_dir,'books.json'),'w',encoding='utf-8').write(dumps(books,ensure_ascii=False))
@@ -238,30 +250,28 @@ class Scraper:
             cat_dir = Path(book_json_file).parent
 
             for book in books_json:
-                self.driver.get(book['url'])
+                res = get(book['url'])
 
                 sleep(1)
 
                 lessons = []
 
-                lessons_el = self.driver.find_elements(By.CSS_SELECTOR,'div.faded-card')
+                lessons_el = Selector(response=res).css('div.faded-card').getall()
 
                 for lesson_el in lessons_el:
 
-                    self.view_element(lesson_el)
-
                     try:
-                        title = lesson_el.find_element(By.CSS_SELECTOR,'h4').text
-                        lang_title = lesson_el.find_elements(By.CSS_SELECTOR,'small')[0].text
-                        read_time = lesson_el.find_elements(By.CSS_SELECTOR,'small')[1].text
-                        words_count = lesson_el.find_elements(By.CSS_SELECTOR,'small')[2].text
-                        url = lesson_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
+                        title = Selector(text=lesson_el).css('h4::text').get().strip()
+                        lang_title = Selector(text=lesson_el).css('small::text').getall()[0].strip()
+                        read_time = Selector(text=lesson_el).css('small::text').getall()[1].strip()
+                        words_count = Selector(text=lesson_el).css('small::text').getall()[2].strip()
+                        url = Selector(text=lesson_el).css('a::attr(href)').get().strip()
 
                         lessons.append({
                             'title': title,
                             'lang_title': lang_title,
-                            'read_time': read_time,
-                            'words_count': words_count,
+                            'read_time': self.clean_text(read_time),
+                            'words_count': self.clean_text(words_count),
                             'url': url,
                             'book_title': book['title']
                         })
@@ -275,6 +285,8 @@ class Scraper:
     def get_lesson_words(self):
 
         lesson_json_files = glob(join(getcwd(),'data/**/*lessons.json'))
+        
+        counter = 0
 
         for lesson_json_file in lesson_json_files:
             cat_dir = Path(lesson_json_file).parent
@@ -287,54 +299,30 @@ class Scraper:
                 mkdir(join(cat_dir,'images'))
 
             for lesson in lesson_json:
-                self.driver.get(lesson['url'])
+                res = get(lesson['url'])
 
                 sleep(1)
 
                 word_urls = []
-                words_el = self.driver.find_elements(By.CSS_SELECTOR,'ul.list-group li.list-group-item.col-12')
+                words_el = Selector(response=res).css('ul.list-group li.list-group-item.col-12').getall()
 
                 for word_el in words_el:
-                    self.view_element(word_el)
 
-                    url = word_el.find_element(By.CSS_SELECTOR,'a').get_attribute('href')
-                    word = word_el.find_element(By.CSS_SELECTOR,'a').text.split('.')[1].replace(' ','')
-
-                    json_files = glob(join(cat_dir,'words/*.json'))
-                    is_exist = False
-
-                    for json_file in json_files:
-                        if json_file.lower().find(word.lower()) >= 0:
-                            is_exist = True
-                            break
-
-                    if is_exist:
-                        print(f"{word} exist")
-                        continue
-
-
+                    url = Selector(text=word_el).css('a::attr(href)').get().strip()
+                    
                     word_urls.append(url)
 
                 for word_url in word_urls:
-                    self.driver.get(word_url)
+                    word_res = get(word_url)
 
-                    sleep(1)
+                    word = self.clean_text(Selector(response=word_res).css('h1::text').getall()[1].strip())
+                    
+                    if exists(join(cat_dir,f"words/{word}.json")):
+                        counter += 1
 
-                    word = self.driver.find_element(By.CSS_SELECTOR,'h1').text
-
-                    json_files = glob(join(cat_dir,'words/*.json'))
-                    is_exist = False
-
-                    for json_file in json_files:
-                        if json_file.lower().find(word.lower()) >= 0:
-                            is_exist = True
-                            break
-
-                    if is_exist:
+                        print(f'skip {counter}')
                         continue
-
-                    print(word_url)
-
+                    
                     lang_word = None
                     word_types = []
                     word_classes = []
@@ -342,45 +330,40 @@ class Scraper:
                     examples = []
                     related_words = []
 
-                    word_types_el = self.driver.find_elements(By.CSS_SELECTOR,'div.word-box span.part-of-speech')
+                    word_types_el = Selector(response=word_res).css('div.word-box span.part-of-speech::text').getall()
 
                     for word_type_el in word_types_el:
-                        self.view_element(word_type_el)
-                        word_types.append(word_type_el.text)
+                        word_types.append(self.clean_text(word_type_el))
 
                     try:
-                        lang_word = self.driver.find_elements(By.CSS_SELECTOR,'span.text-muted')[1].text
+                        lang_word = self.clean_text(Selector(response=word_res).css('span.text-muted::text').getall()[1].strip())
                     except:
                         pass
 
                     try:
-                        word_classes_el = self.driver.find_elements(By.CSS_SELECTOR,'div.word-row:first-child span.badge-pill')
-
+                        word_classes_el = Selector(response=word_res).css('div.word-row:first-child span.badge-pill::text').getall()
+                        
                         for word_class_el in word_classes_el:
-                            self.view_element(word_class_el)
-                            word_classes.append(word_class_el.text)
-
+                            word_classes.append(self.clean_text(word_class_el))
+        
                     except:
                         pass
 
                     try:
-                        attributes_el = self.driver.find_elements(By.CSS_SELECTOR,'div.text-muted.small.rtl span')
+                        attributes_el = Selector(response=word_res).css('div.text-muted.small.rtl span::text').getall()
 
                         for attribute_el in attributes_el:
-                            self.view_element(attribute_el)
-                            attributes.append(attribute_el.text)
+                            attributes.append(self.clean_text(attribute_el))
 
                     except:
                         pass
 
-                    examples_el = self.driver.find_elements(By.CSS_SELECTOR,'div.word-row')
+                    examples_el = Selector(response=word_res).css('div.word-row').getall()
 
                     for example_index,example_el in enumerate(examples_el):
 
                         if example_index == 0:
                             continue
-
-                        self.view_element(example_el)
 
                         example_title = None
                         example_attribute = None
@@ -390,54 +373,51 @@ class Scraper:
                         desc = None
 
                         try:
-                            example_title = example_el.find_element(By.CSS_SELECTOR,'h2').text
+                            example_title = self.clean_text(Selector(text=example_el).css('h2::text').get().strip())
                         except:
                             continue
 
                         try:
-                            example_attribute = example_el.find_element(By.CSS_SELECTOR,'small.d-block.my-1').text
+                            example_attribute = self.clean_text(Selector(text=example_el).css('small.d-block.my-1::text').get().strip())
                         except:
                             pass
 
                         try:
-                            example_words_el = example_el.find_elements(By.CSS_SELECTOR,'small.badge-pill')
+                            example_words_el = Selector(text=example_el).css('small.badge-pill::text').getall()
 
                             for example_word_el in example_words_el:
-                                self.view_element(example_word_el)
-                                synonyms_and_antonyms_word.append(example_word_el.text)
+                                synonyms_and_antonyms_word.append(self.clean_text(example_word_el.strip()))
 
                         except:
                             pass
 
-                        example_paragraphs_el = example_el.find_elements(By.CSS_SELECTOR,'li.list-item')
+                        example_paragraphs_el = Selector(text=example_el).css('li.list-item').getall()
 
                         for example_paragraph_el in example_paragraphs_el:
-                            self.view_element(example_paragraph_el)
-                            lang = example_paragraph_el.find_elements(By.CSS_SELECTOR,'div.col-12')[0].text
-                            persian_lang = example_paragraph_el.find_elements(By.CSS_SELECTOR,'div.col-12')[1].text
+                            lang = self.clean_text(Selector(text=example_paragraph_el).css('div.col-12::text').getall()[0].strip())
+                            persian_lang = self.clean_text(Selector(text=example_paragraph_el).css('div.col-12::text').getall()[1].strip())
 
                             example_paragraphs.append({
                                 "lang": lang,
-                                'persian_lang': persian_lang,
+                                'persian_lang':persian_lang,
                             })
 
-
-                        example_text_cards_el = example_el.find_elements(By.CSS_SELECTOR,'div.card')
+                        # here
+                        example_text_cards_el = Selector(text=example_el).css('div.card').getall()
 
                         for example_text_card_el in example_text_cards_el:
-                            self.view_element(example_text_card_el)
 
-                            example_text_card_lang_title = example_text_card_el.find_elements(By.CSS_SELECTOR,'div.row div')[0].text
-                            example_text_card_persian_lang_title = example_text_card_el.find_elements(By.CSS_SELECTOR,'div.row div')[1].text
+                            example_text_card_lang_title = self.clean_text(Selector(text=example_text_card_el).css('div.row div::text').getall()[0].strip())
+                            example_text_card_persian_lang_title = self.clean_text(Selector(text=example_text_card_el).css('div.row div::text').getall()[1].strip())
 
                             example_text_card_samples = []
-                            example_text_card_samples_el = example_text_card_el.find_elements(By.CSS_SELECTOR,'li.list-group-item div')
+                            example_text_card_samples_el = Selector(text=example_text_card_el).css('li.list-group-item div').getall()
 
                             for example_card_sample_el in example_text_card_samples_el:
 
                                 try:
-                                    lang = example_card_sample_el.find_elements(By.CSS_SELECTOR,'div')[0].text
-                                    persian_lang = example_card_sample_el.find_elements(By.CSS_SELECTOR,'div')[1].text
+                                    lang = self.clean_text(Selector(text=example_card_sample_el).css('div::text').getall()[0].strip())
+                                    persian_lang = self.clean_text(Selector(text=example_card_sample_el).css('div::text').getall()[1].strip())
 
                                     example_text_card_samples.append({
                                     'lang': lang,
@@ -454,8 +434,8 @@ class Scraper:
                             })
 
                         try:
-                            desc_title = example_el.find_element(By.CSS_SELECTOR,'div.desc h6').text
-                            desc_text = example_el.find_element(By.CSS_SELECTOR,'div.desc span').text
+                            desc_title = self.clean_text(Selector(text=example_el).css('div.desc h6::text').get().strip())
+                            desc_text = self.clean_text(Selector(text=example_el).css('div.desc span::text').get().strip())
 
                             desc = {
                                 'title': desc_title,
@@ -474,20 +454,34 @@ class Scraper:
                         'desc': desc
                         })
 
-                    related_words_el = self.driver.find_elements(By.CSS_SELECTOR,'ul.related-word-list li')
+                    related_words_el = Selector(response=word_res).css('ul.related-word-list li span::text').getall()
 
                     for related_word_el in related_words_el:
-                        self.view_element(related_word_el)
-                        related_words.append(related_word_el.find_element(By.CSS_SELECTOR,'span').text)
+                        related_words.append(self.clean_text(related_word_el.strip()))
 
                     images_path = []
-                    images = self.driver.find_elements(By.CSS_SELECTOR,'a.mdc-elevation--z2')
+                    images = Selector(response=word_res).css('a.mdc-elevation--z2::attr(href)').getall()
 
                     for image_index,image in enumerate(images):
-                        self.view_element(image)
-                        downloaded_image = get(image.get_attribute('href')).content
-                        open(join(cat_dir,f'images/{word}_{image_index}.jpg'),'wb').write(downloaded_image)
-                        images_path.append(join(cat_dir,f'images/{word}_{image_index}.jpg'))
+                        image = self.clean_text(image.strip())
+                        
+                        downloaded_image = get(image).content
+                        try:
+                            open(join(cat_dir,f'images/{word}_{image_index}.jpg'),'wb').write(downloaded_image)
+                            images_path.append(join(cat_dir,f'images/{word}_{image_index}.jpg'))
+                        except:
+                            continue
+                        
+                        
+                    word_sound_url = Selector(response=word_res).css('small.tts-readable::attr(data-url)').get()
+                    word_sound_res = get(word_sound_url).content
+                    
+                    if not exists(join(cat_dir,'sounds')):
+                        mkdir(join(cat_dir,'sounds'))
+                        
+                    
+                    open(join(cat_dir,f'sounds/{word}.mp3'),'wb').write(word_sound_res)
+                    
 
                     data = {
                         "word": word,
@@ -497,11 +491,17 @@ class Scraper:
                         'attributes':attributes,
                         'examples':examples,
                         'related_words':related_words,
-                        'images': images_path
+                        'images': images_path,
+                        'url':word_res.url,
+                        'lesson_title': lesson['title'],
+                        'sound_path': join(cat_dir,f'sounds/{word}.mp3')
                     }
 
                     open(join(cat_dir,f'words/{word}.json'),'w',encoding='utf-8').write(dumps(data,ensure_ascii=False))
                     sleep(self.get_timeout())
+                    
+                    counter += 1
+                    print(counter)
 
 
     def save_database(self):
